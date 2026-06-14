@@ -7,45 +7,22 @@ import * as THREE from 'three';
 import { useAppStore } from '@/store/appStore';
 import { getMaterialPath } from '@/lib/materials';
 
-// Module-level state shared between AutoFitModel and CaptureRegistrar
-let _orbitCtrl: any = null;
-let _fitCenter: THREE.Vector3 | null = null;
-let _fitDist = 0;
-
 // Registers a capture function into the store so PosterModal can grab the current frame
 function CaptureRegistrar() {
-  const { gl, scene, camera } = useThree();
+  const { gl } = useThree();
   const setCaptureChair = useAppStore(s => s.setCaptureChair);
   useEffect(() => {
     setCaptureChair(() => {
-      if (_orbitCtrl) _orbitCtrl.enabled = false;
-
-      const canvasW = gl.domElement.width;
-      const canvasH = gl.domElement.height;
-
-      // Fresh camera with correct aspect — fully controlled, no OrbitControls interference
-      const capCam = new THREE.PerspectiveCamera(45, canvasW / canvasH, 0.01, 1000);
-      capCam.up.set(0, 1, 0);
-      if (_fitCenter && _fitDist > 0) {
-        const d = _fitDist;
-        capCam.position.set(
-          _fitCenter.x + d * 0.707,
-          _fitCenter.y + d * 0.3,
-          _fitCenter.z + d * 0.707,
-        );
-        capCam.lookAt(_fitCenter);
-        capCam.updateProjectionMatrix();
-        capCam.updateMatrixWorld();
-      }
-
-      gl.clear();
-      gl.render(scene, capCam);
-      const dataUrl = gl.domElement.toDataURL('image/png');
-      if (_orbitCtrl) _orbitCtrl.enabled = true;
-      return dataUrl;
+      // The viewer runs frameloop="always", so the WebGL buffer always holds the
+      // latest frame of the chair — already framed and centered by AutoFitModel +
+      // OrbitControls (which keep the camera aimed at the model center). With
+      // preserveDrawingBuffer enabled we can read that buffer straight off the
+      // canvas. We deliberately do NOT call gl.render here: re-rendering on demand
+      // outside the R3F loop produced blank frames (wrong viewport/camera state).
+      return gl.domElement.toDataURL('image/png');
     });
     return () => setCaptureChair(null);
-  }, [gl, scene, camera]);
+  }, [gl]);
   return null;
 }
 
@@ -64,7 +41,7 @@ function AutoFitModel({ id, textureUrl, materialId, onReady }: { id: number; tex
   const meshesRef = useRef<THREE.Mesh[]>([]);
 
   const baseMat = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#e8e4de', roughness: 0.65, metalness: 0.05 }),
+    () => new THREE.MeshStandardMaterial({ color: '#1a1a1a', roughness: 0.6, metalness: 0.08 }),
     []
   );
 
@@ -74,7 +51,6 @@ function AutoFitModel({ id, textureUrl, materialId, onReady }: { id: number; tex
     c.traverse(n => {
       const m = n as THREE.Mesh;
       if (m.isMesh) {
-        m.castShadow = true;
         m.material = baseMat;
         meshesRef.current.push(m);
       }
@@ -90,7 +66,7 @@ function AutoFitModel({ id, textureUrl, materialId, onReady }: { id: number; tex
         mat.map = null;
         mat.roughnessMap = null;
         mat.normalMap = null;
-        mat.color.set('#e8e4de');
+        mat.color.set('#1a1a1a');
         mat.needsUpdate = true;
       });
       return;
@@ -149,7 +125,8 @@ function AutoFitModel({ id, textureUrl, materialId, onReady }: { id: number; tex
 
   useFrame(() => {
     if (fitted.current || !groupRef.current) return;
-    const box = new THREE.Box3().setFromObject(groupRef.current);
+    const g = groupRef.current;
+    const box = new THREE.Box3().setFromObject(g);
     if (box.isEmpty()) return;
     fitted.current = true;
 
@@ -157,26 +134,34 @@ function AutoFitModel({ id, textureUrl, materialId, onReady }: { id: number; tex
     const size = new THREE.Vector3();
     box.getCenter(center);
     box.getSize(size);
-    const maxDim = Math.max(size.x, size.y, size.z);
+    const maxDim = Math.max(size.x, size.y, size.z) || 1;
+
+    // Normalize every chair to a consistent world size, recenter it at the origin
+    // (x,z) and drop its feet onto y=0. Each GLB sits at a different position/scale,
+    // which left some chairs off the shadow-receiving plane or outside the light's
+    // shadow frustum (missing / half shadows). Normalizing fixes that uniformly.
+    const TARGET = 2.6;
+    const s = TARGET / maxDim;
+    g.scale.setScalar(s);
+    g.position.set(-center.x * s, -box.min.y * s, -center.z * s);
+
+    // Frame relative to the normalized chair: centred at origin, half-height up.
+    const fitCenter = new THREE.Vector3(0, (size.y * s) / 2, 0);
     const fovRad = (camera as THREE.PerspectiveCamera).fov * (Math.PI / 180);
-    const dist = (maxDim / 2) / Math.tan(fovRad / 2) * 1.55;
+    const dist = (TARGET / 2) / Math.tan(fovRad / 2) * 1.55;
 
     camera.position.set(
-      center.x + dist * 0.707,
-      center.y + dist * 0.22,
-      center.z + dist * 0.707
+      fitCenter.x + dist * 0.707,
+      fitCenter.y + dist * 0.22,
+      fitCenter.z + dist * 0.707
     );
-    camera.lookAt(center);
+    camera.lookAt(fitCenter);
     camera.updateProjectionMatrix();
 
     if (ctrlRef.current) {
-      ctrlRef.current.target.copy(center);
+      ctrlRef.current.target.copy(fitCenter);
       ctrlRef.current.update();
     }
-    // Expose fitted state for CaptureRegistrar
-    _orbitCtrl = ctrlRef.current;
-    _fitCenter = center.clone();
-    _fitDist = dist;
 
     if (!readyCalled.current) {
       readyCalled.current = true;
@@ -199,13 +184,9 @@ function ViewerScene({ id, textureUrl, materialId, onReady }: { id: number; text
   return (
     <>
       <ambientLight intensity={0.4} color="#c8b090" />
-      <directionalLight position={[-3, 6, 4]} intensity={3.0} color="#fff5e0" castShadow shadow-mapSize={[1024, 1024]} />
+      <directionalLight position={[-3, 6, 4]} intensity={3.0} color="#fff5e0" />
       <directionalLight position={[5, 3, 2]} intensity={0.9} color="#d0e8ff" />
       <directionalLight position={[1, 4, -6]} intensity={1.8} />
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, 0]} receiveShadow>
-        <planeGeometry args={[30, 30]} />
-        <shadowMaterial opacity={0.18} />
-      </mesh>
       <Suspense fallback={null}>
         <AutoFitModel key={id} id={id} textureUrl={textureUrl} materialId={materialId} onReady={onReady} />
       </Suspense>
@@ -267,7 +248,6 @@ export default function ModelViewer({ selectedIndex }: { selectedIndex: number |
       }}>
         {activeId !== null && (
           <Canvas
-            shadows
             frameloop="always"
             camera={{ fov: 45, position: [0, 2, 6] }}
             style={{ width: '100%', height: '100%' }}

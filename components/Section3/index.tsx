@@ -104,6 +104,8 @@ export default function Section3({ visible, onClose }: { visible: boolean; onClo
     setSelectedIndex(prev => prev === i ? null : i);
   }
 
+  const selectedPoster = selectedIndex !== null ? posterGallery[selectedIndex] : null;
+
   return (
     <div style={{
       position: 'fixed', inset: 0, zIndex: 15,
@@ -168,6 +170,26 @@ export default function Section3({ visible, onClose }: { visible: boolean; onClo
             />
           ))}
         </div>
+      </div>
+
+      {/* Selected poster's poetic insight — bottom caption area */}
+      <div style={{
+        position: 'absolute', left: '50%', bottom: 48,
+        transform: 'translateX(-50%)',
+        maxWidth: 'min(640px, 80vw)', width: '100%',
+        textAlign: 'center', pointerEvents: 'none', padding: '0 24px',
+        opacity: selectedPoster?.insight ? 1 : 0,
+        transition: 'opacity 0.4s ease',
+      }}>
+        <p style={{
+          margin: 0,
+          color: 'rgba(70,50,25,0.82)',
+          fontFamily: '"Playfair Display", Georgia, serif',
+          fontStyle: 'italic', fontSize: 17, lineHeight: 1.7,
+          letterSpacing: '0.2px',
+        }}>
+          {selectedPoster?.insight || ''}
+        </p>
       </div>
     </div>
   );

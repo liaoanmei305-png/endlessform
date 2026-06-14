@@ -5,11 +5,15 @@ import { useAppStore } from '@/store/appStore';
 
 type Stage = 'matching-material' | 'loading-texture' | null;
 
+// Fixed opening greeting — shown instantly and identically on every load, so the
+// model never leaks its reasoning into the first message.
+const GREETING = "Welcome to EndlessForm, where every curve tells a story — what material or texture do you envision for the chair form you've selected, and what feeling should it evoke?";
+
 export default function MaterialChat() {
   const {
     messages, isStreaming, isGeneratingTexture, textureUrl,
     addMessage, appendToLastAssistant, setStreaming,
-    setTextureUrl, setMaterialId, setGeneratingTexture, resetChat,
+    setTextureUrl, setMaterialId, setGeneratingTexture, setMaterialInsight, resetChat,
   } = useAppStore();
 
   const [input, setInput] = useState('');
@@ -25,7 +29,7 @@ export default function MaterialChat() {
   useEffect(() => {
     if (initialized.current) return;
     initialized.current = true;
-    streamChat([]);
+    addMessage({ role: 'assistant', content: GREETING });
   }, []);
 
   async function streamChat(history: typeof messages) {
@@ -62,7 +66,13 @@ export default function MaterialChat() {
       }
 
       const match = fullText.match(/<flux_prompt>([\s\S]*?)<\/flux_prompt>/);
-      if (match) await matchMaterial(match[1].trim());
+      // Pass both the user's original input AND the AI's flux_prompt for accurate matching
+      const userInput = history.length > 0 ? history[history.length - 1].content : '';
+      if (match) {
+        // Save the AI's poetic insight (text before any selection line, sans flux_prompt)
+        setMaterialInsight(extractInsight(fullText));
+        await matchMaterial(userInput, match[1].trim());
+      }
     } catch {
       appendToLastAssistant('\n\n[Connection error]');
     } finally {
@@ -70,7 +80,7 @@ export default function MaterialChat() {
     }
   }
 
-  async function matchMaterial(userPrompt: string) {
+  async function matchMaterial(userInput: string, userPrompt: string) {
     setGeneratingTexture(true);
     setStage('matching-material');
     setPreviewUrl(null);
@@ -78,7 +88,7 @@ export default function MaterialChat() {
       const res = await fetch('/api/match-material', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ description: userPrompt }),
+        body: JSON.stringify({ userInput, description: userPrompt }),
       });
       const { match, label, reason, error } = await res.json();
       if (error) throw new Error(error);
@@ -115,8 +125,26 @@ export default function MaterialChat() {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); }
   }
 
+  // The AI's poetic design insight = everything before any selection line, sans flux_prompt
+  function extractInsight(raw: string) {
+    let t = raw.replace(/<flux_prompt>[\s\S]*?<\/flux_prompt>/g, '');
+    const idx = t.indexOf('已为您选择');
+    if (idx !== -1) t = t.slice(0, idx);
+    return t.trim();
+  }
+
   function cleanText(text: string) {
-    return text.replace(/<flux_prompt>[\s\S]*?<\/flux_prompt>/g, '').trim();
+    let t = text.replace(/<flux_prompt>[\s\S]*?<\/flux_prompt>/g, '');
+    // The model sometimes hallucinates its own "已为您选择…" confirmation lines in
+    // addition to the real one the app appends last. Keep the intro plus only the
+    // final selection line so a single, correct selection is shown.
+    const marker = '已为您选择';
+    const first = t.indexOf(marker);
+    const last = t.lastIndexOf(marker);
+    if (first !== -1 && last !== first) {
+      t = t.slice(0, first).trimEnd() + '\n\n' + t.slice(last);
+    }
+    return t.trim();
   }
 
   function renderText(text: string) {
@@ -135,7 +163,7 @@ export default function MaterialChat() {
     setStage(null);
     setPreviewUrl(null);
     initialized.current = false;
-    setTimeout(() => { initialized.current = true; streamChat([]); }, 0);
+    setTimeout(() => { initialized.current = true; addMessage({ role: 'assistant', content: GREETING }); }, 0);
   }
 
   return (

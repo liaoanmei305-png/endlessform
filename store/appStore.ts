@@ -10,6 +10,7 @@ export interface PosterItem {
   chairName: string;
   imageUrl: string | null; // base64 jpeg or null for placeholder
   prompt: string;          // user's material description
+  insight: string;         // AI's poetic design insight sentence
   date: string;            // e.g. "2026/06/11"
   number: number;          // serial 1, 2, 3…
   placeholderColor?: string;
@@ -25,6 +26,7 @@ interface AppState {
   isGeneratingTexture: boolean;
   posterGallery: PosterItem[];
   posterCount: number;
+  materialInsight: string | null; // AI's poetic insight for the current material
   // Capture function registered by ModelViewer canvas — returns JSON string with dataUrl + crop hint
   captureChair: (() => string | null) | null;
 
@@ -34,6 +36,7 @@ interface AppState {
   setTextureUrl: (url: string | null) => void;
   setMaterialId: (id: string | null) => void;
   setGeneratingTexture: (v: boolean) => void;
+  setMaterialInsight: (text: string | null) => void;
   resetChat: () => void;
   addPoster: (item: PosterItem) => void;
   setCaptureChair: (fn: (() => string | null) | null) => void;
@@ -47,6 +50,7 @@ export const useAppStore = create<AppState>((set) => ({
   isGeneratingTexture: false,
   posterGallery: MOCK_POSTERS,
   posterCount: 0,
+  materialInsight: null,
   captureChair: null,
 
   addMessage: (msg) =>
@@ -68,7 +72,8 @@ export const useAppStore = create<AppState>((set) => ({
   setTextureUrl: (url) => set({ textureUrl: url }),
   setMaterialId: (id) => set({ materialId: id }),
   setGeneratingTexture: (v) => set({ isGeneratingTexture: v }),
-  resetChat: () => set({ messages: [], isStreaming: false, textureUrl: null, materialId: null, isGeneratingTexture: false }),
+  setMaterialInsight: (text) => set({ materialInsight: text }),
+  resetChat: () => set({ messages: [], isStreaming: false, textureUrl: null, materialId: null, isGeneratingTexture: false, materialInsight: null }),
   addPoster: (item) => set((s) => ({ posterGallery: [...s.posterGallery, item], posterCount: s.posterCount + 1 })),
   setCaptureChair: (fn) => set({ captureChair: fn }),
 }));

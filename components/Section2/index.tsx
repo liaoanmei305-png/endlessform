@@ -50,6 +50,7 @@ export default function Section2({ visible, onGallery, galleryOpen, onBack }: { 
   const [showPoster, setShowPoster] = useState(false);
   const messages = useAppStore(s => s.messages);
   const materialId = useAppStore(s => s.materialId);
+  const materialInsight = useAppStore(s => s.materialInsight);
   const lastUserPrompt = [...messages].reverse().find(m => m.role === 'user')?.content ?? '';
 
   function handleSelect(i: number) {
@@ -159,6 +160,7 @@ export default function Section2({ visible, onGallery, galleryOpen, onBack }: { 
           chairName={selectedChair.name}
           materialId={materialId}
           userPrompt={lastUserPrompt}
+          insight={materialInsight ?? ''}
           onClose={() => setShowPoster(false)}
         />
       )}

@@ -2,26 +2,86 @@
 
 import { useRef, useState, useEffect } from 'react';
 import { useAppStore } from '@/store/appStore';
-import { MATERIALS } from '@/lib/materials';
+import { MATERIALS, getMaterialPath } from '@/lib/materials';
 
-// ── Material tint palette ─────────────────────────────────────────────────────
-const CATEGORY_TINT: Record<string, { sky0: string; sky1: string; sand0: string; sand1: string }> = {
-  leather:  { sky0: '#c9b898', sky1: '#b09060', sand0: '#b08850', sand1: '#8a6030' },
-  metal:    { sky0: '#b8bfc4', sky1: '#8a96a0', sand0: '#9aa4a8', sand1: '#707880' },
-  wood:     { sky0: '#c4b48a', sky1: '#a08855', sand0: '#b09050', sand1: '#8a6e35' },
-  stone:    { sky0: '#c0bab0', sky1: '#9a9488', sand0: '#a89e90', sand1: '#80786c' },
-  fabric:   { sky0: '#c8c0a8', sky1: '#a09070', sand0: '#b0a880', sand1: '#888058' },
-  ceramic:  { sky0: '#c4c8cc', sky1: '#9ca4aa', sand0: '#b0b8be', sand1: '#88929a' },
-  organic:  { sky0: '#b8c4a0', sky1: '#8ca070', sand0: '#a0b080', sand1: '#7a8860' },
-  default:  { sky0: '#d4c8a8', sky1: '#c9b87a', sand0: '#c9af6e', sand1: '#a08540' },
+// ── Material-derived background tint ──────────────────────────────────────────
+type Tint = { sky0: string; sky1: string; sand0: string; sand1: string };
+
+// Shared harmonious "sand" anchor — every poster lives in this warm family.
+const BASE_SAND = {
+  sky0:  [212, 200, 168] as [number, number, number],
+  sky1:  [201, 184, 122] as [number, number, number],
+  sand0: [201, 175, 110] as [number, number, number],
+  sand1: [160, 133,  64] as [number, number, number],
 };
+// How far each stop leans toward the material colour (the ground leans more than the sky).
+const LEAN = { sky0: 0.34, sky1: 0.40, sand0: 0.48, sand1: 0.52 };
+
+function lum(r: number, g: number, b: number) { return 0.299 * r + 0.587 * g + 0.114 * b; }
+
+function hexFrom(r: number, g: number, b: number) {
+  const c = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  return `#${((c(r) << 16) | (c(g) << 8) | c(b)).toString(16).padStart(6, '0')}`;
+}
+
+// Blend a base stop toward the material colour, but first match the base stop's
+// brightness so every poster keeps the same luminance family — harmonious and bright,
+// never muddy or dark, while clearly leaning toward the material's hue.
+function leanStop(base: [number, number, number], m: [number, number, number], k: number) {
+  const Lb = lum(base[0], base[1], base[2]);
+  const Lm = lum(m[0], m[1], m[2]) || 1;
+  const sc = Lb / Lm;
+  const mr = Math.min(255, m[0] * sc), mg = Math.min(255, m[1] * sc), mb = Math.min(255, m[2] * sc);
+  return hexFrom(base[0] * (1 - k) + mr * k, base[1] * (1 - k) + mg * k, base[2] * (1 - k) + mb * k);
+}
+
+function tintFromColor(m: [number, number, number]): Tint {
+  return {
+    sky0:  leanStop(BASE_SAND.sky0,  m, LEAN.sky0),
+    sky1:  leanStop(BASE_SAND.sky1,  m, LEAN.sky1),
+    sand0: leanStop(BASE_SAND.sand0, m, LEAN.sand0),
+    sand1: leanStop(BASE_SAND.sand1, m, LEAN.sand1),
+  };
+}
+
+const DEFAULT_TINT: Tint = {
+  sky0: hexFrom(...BASE_SAND.sky0), sky1: hexFrom(...BASE_SAND.sky1),
+  sand0: hexFrom(...BASE_SAND.sand0), sand1: hexFrom(...BASE_SAND.sand1),
+};
+
+// Average colour of a material's Color map (downsampled), used to derive the tint.
+function getMaterialAvgColor(id: string): Promise<[number, number, number]> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const N = 24;
+      const c = document.createElement('canvas'); c.width = N; c.height = N;
+      const x = c.getContext('2d');
+      if (!x) return resolve([180, 150, 90]);
+      x.drawImage(img, 0, 0, N, N);
+      const d = x.getImageData(0, 0, N, N).data;
+      let r = 0, g = 0, b = 0, n = 0;
+      for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
+      resolve([r / n, g / n, b / n]);
+    };
+    img.onerror = () => resolve([180, 150, 90]);
+    img.src = getMaterialPath(id, 'Color');
+  });
+}
+
+async function getMaterialTint(materialId: string | null): Promise<Tint> {
+  if (!materialId) return DEFAULT_TINT;
+  const m = await getMaterialAvgColor(materialId);
+  return tintFromColor(m);
+}
 
 // ── Sand background ───────────────────────────────────────────────────────────
 function drawSandBackground(
   ctx: CanvasRenderingContext2D,
   W: number,
   H: number,
-  tint: typeof CATEGORY_TINT['default'],
+  tint: Tint,
 ) {
   const skyGrad = ctx.createLinearGradient(0, 0, 0, H * 0.55);
   skyGrad.addColorStop(0, tint.sky0);
@@ -80,20 +140,20 @@ function darkenHex(hex: string, amount: number): string {
 async function buildPosterCanvas(
   chairDataUrl: string | null,
   serialNo: number,
-  category: string,
+  materialId: string | null,
 ): Promise<HTMLCanvasElement> {
   const W = 800, H = 1120;
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d')!;
 
-  const tint = CATEGORY_TINT[category] ?? CATEGORY_TINT.default;
+  const tint = await getMaterialTint(materialId);
   drawSandBackground(ctx, W, H, tint);
 
   if (chairDataUrl) {
     const chair = await loadImage(chairDataUrl);
-    const boxW = 680, boxH = 780;
-    const destCx = W / 2, destCy = H / 2 - 30;
+    const boxW = 780, boxH = 920;
+    const destCx = W / 2, destCy = H / 2 - 40;
 
     // Contain-fit into boxW×boxH, centered on poster
     const imgAspect = chair.naturalWidth / chair.naturalHeight;
@@ -181,14 +241,14 @@ interface Props {
   materialId: string | null;
   onClose: () => void;
   userPrompt?: string;
+  insight?: string;
 }
 
-export default function PosterModal({ chairId, chairName, materialId, onClose, userPrompt = '' }: Props) {
+export default function PosterModal({ chairId, chairName, materialId, onClose, userPrompt = '', insight = '' }: Props) {
   const { addPoster, posterCount, captureChair } = useAppStore();
   const serialNo = posterCount + 1;
 
   const materialDef = MATERIALS.find(m => m.id === materialId);
-  const category = materialDef?.category ?? 'default';
 
   const [posterUrl, setPosterUrl] = useState<string | null>(null);
   const [status, setStatus] = useState<'compositing' | 'done'>('compositing');
@@ -200,7 +260,7 @@ export default function PosterModal({ chairId, chairName, materialId, onClose, u
     built.current = true;
 
     const chairDataUrl = captureChair?.() ?? null;
-    buildPosterCanvas(chairDataUrl, serialNo, category).then(canvas => {
+    buildPosterCanvas(chairDataUrl, serialNo, materialId).then(canvas => {
       setPosterUrl(canvas.toDataURL('image/jpeg', 0.93));
       setStatus('done');
     });
@@ -216,6 +276,7 @@ export default function PosterModal({ chairId, chairName, materialId, onClose, u
       chairName,
       imageUrl: posterUrl,
       prompt: userPrompt,
+      insight,
       date: dateStr,
       number: serialNo,
     });
@@ -288,7 +349,7 @@ export default function PosterModal({ chairId, chairName, materialId, onClose, u
         {/* Right: controls */}
         <div style={{
           display: 'flex', flexDirection: 'column', gap: 20,
-          minWidth: 180, paddingTop: 4,
+          width: 240, flexShrink: 0, paddingTop: 4,
         }}>
           {/* Header + close */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -316,6 +377,19 @@ export default function PosterModal({ chairId, chairName, materialId, onClose, u
                     color: 'rgba(70,50,20,0.72)', fontSize: 12,
                     fontFamily: '"Playfair Display", Georgia, serif', fontStyle: 'italic',
                   }}>{materialDef.label}</span>
+                </div>
+              )}
+
+              {insight && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <span style={{
+                    color: 'rgba(70,50,20,0.38)', fontSize: 9, letterSpacing: '2.5px',
+                    fontFamily: 'Helvetica, Arial, sans-serif', textTransform: 'uppercase',
+                  }}>Insight</span>
+                  <span style={{
+                    color: 'rgba(70,50,20,0.70)', fontSize: 12.5, lineHeight: 1.75,
+                    fontFamily: '"Playfair Display", Georgia, serif', fontStyle: 'italic',
+                  }}>{insight}</span>
                 </div>
               )}
 

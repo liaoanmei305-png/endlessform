@@ -5,7 +5,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 
-const WHITE_MAT = new THREE.MeshStandardMaterial({ color: '#e8e4de', roughness: 0.7, metalness: 0.05 });
+const WHITE_MAT = new THREE.MeshStandardMaterial({ color: '#1a1a1a', roughness: 0.6, metalness: 0.08 });
 
 function StaticModel({ id }: { id: number }) {
   const { scene } = useGLTF(`/models/chair${id}.glb`);
@@ -77,10 +77,10 @@ export default function ModelThumbnail({ id, name, selected, onClick }: Props) {
       }}>
         <Canvas
           frameloop="demand"
-          dpr={[1, 1.5]}
+          dpr={[1.5, 2]}
           camera={{ fov: 45 }}
           style={{ width: '100%', height: '100%' }}
-          gl={{ alpha: true, antialias: false }}
+          gl={{ alpha: true, antialias: true }}
         >
           <ambientLight intensity={1.1} />
           <directionalLight position={[3, 5, 3]} intensity={2.2} />
